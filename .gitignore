@@ -1,0 +1,20 @@
+# TUM dataset folders and files (download separately)
+rgbd_dataset_*/
+rgb/
+depth/
+rgb.txt
+depth.txt
+groundtruth.txt
+accelerometer.txt
+*.tgz
+
+# Generated outputs
+associations.txt
+*.ply
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
