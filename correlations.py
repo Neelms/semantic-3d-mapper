@@ -18,6 +18,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import config
+
 
 def load_tum_file(path, names):
     """Read a TUM text file: '#' lines are comments, fields are space-separated.
@@ -84,16 +86,20 @@ def report(rgb_gap, pose_gap, keep, max_dt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("dataset_dir", nargs="?", default=Path(__file__).resolve().parent)
+    parser.add_argument("dataset_dir", nargs="?", default=None,
+                        help="dataset folder (default: the --seq folder from config.py)")
+    parser.add_argument("--seq", default=config.DEFAULT_SEQ, choices=config.SEQUENCES)
     parser.add_argument("--max-dt", type=float, default=0.02,
                         help="max allowed time gap in seconds (default 0.02)")
     parser.add_argument("--out", default="associations.txt")
     args = parser.parse_args()
+    if args.dataset_dir is None:
+        args.dataset_dir = config.seq_dir(args.seq)
 
     matched, rgb_gap, pose_gap, keep = associate(args.dataset_dir, args.max_dt)
 
     out_path = Path(args.dataset_dir) / args.out
-    with open(out_path, "w") as f:
+    with open(out_path, "w",newline="") as f:
         f.write("# Depth-anchored associations. Pose looked up at the depth timestamp.\n")
         f.write(f"# max_dt = {args.max_dt} s, reuse of rgb/pose allowed\n")
         f.write("# depth_timestamp depth_file rgb_timestamp rgb_file "

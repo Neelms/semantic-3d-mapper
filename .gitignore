@@ -18,3 +18,12 @@ __pycache__/
 .venv/
 venv/
 .ipynb_checkpoints/
+
+# Data and outputs live outside the code
+data/
+outputs/
+
+# Scratch outputs from early depth experiments
+depth_scale_file*
+# Large demo animation (74 MB, too big for GitHub)
+docs/room.gif

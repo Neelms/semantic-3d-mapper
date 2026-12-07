@@ -3,3 +3,6 @@ pandas
 pillow
 scipy
 open3d
+torch
+opencv-python
+matplotlib
