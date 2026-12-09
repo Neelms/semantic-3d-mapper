@@ -4,7 +4,7 @@ A drone flies through a building with a plain camera, builds a 3D map as it goes
 
 **Status:** milestone 2 of 7 done. The pipeline fuses TUM RGB-D sequences into colored 3D maps (milestone 1) and can now build them from RGB alone with a learned depth model (milestone 2). Semantics (SAM + CLIP) come next.
 
-![Fused room from TUM fr1_xyz](docs/room.png)
+![Fly-through of the fused room from TUM fr1_xyz](docs/room_demo.gif)
 
 ## Learned depth (milestone 2)
 
