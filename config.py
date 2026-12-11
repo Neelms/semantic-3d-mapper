@@ -44,3 +44,44 @@ def scale_factors(seq):
     s = SEQUENCES[seq]
     return s["roomscale"], s["globalscale"]
 
+
+# ---- where generated files live (all under OUTPUT_ROOT)
+#   maps/<seq>/            fused maps (.ply) from back_transform.py
+#   map_compare/<seq>/     colored maps and plots from compare_maps.py
+#   map_compare/csv/       compare_maps.py result tables
+#   <model>[_fp16]_cache/  cached depth predictions; depth_ladder/, timing/, depth_fit/ as before
+
+def seq_of(name):
+    """Which sequence a file name belongs to (by its prefix), or 'other'."""
+    for seq in sorted(SEQUENCES, key=len, reverse=True):
+        if Path(name).name.startswith(seq + "_"):
+            return seq
+    return "other"
+
+
+def maps_dir(seq):
+    return OUTPUT_ROOT / "maps" / seq
+
+
+def compare_dir(seq):
+    return OUTPUT_ROOT / "map_compare" / seq
+
+
+def find_output(name):
+    """Find a generated file by name: as given, then in maps/<seq>/ and map_compare/<seq>/ for the
+    sequence its name starts with, then anywhere under maps/ and map_compare/."""
+    p = Path(name)
+    if p.is_absolute() or p.exists():
+        if p.exists():
+            return p
+        raise SystemExit(f"Not found: {name}")
+    seq = seq_of(p.name)
+    for cand in [OUTPUT_ROOT / p, maps_dir(seq) / p, compare_dir(seq) / p]:
+        if cand.exists():
+            return cand
+    for top in ["maps", "map_compare"]:
+        hits = list((OUTPUT_ROOT / top).rglob(p.name))
+        if hits:
+            return hits[0]
+    raise SystemExit(f"Not found: {name} (looked in outputs/maps/ and outputs/map_compare/)")
+

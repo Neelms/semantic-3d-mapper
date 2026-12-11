@@ -15,7 +15,7 @@ Usage (from the repo root; paths are relative to outputs/ unless absolute):
     python compare_maps.py --ref fr1_xyz_gt_every10.ply --test fr1_xyz_dav2_metric_small_every10_fp16.ply
     python compare_maps.py --ref fr1_xyz_gt_every1.ply --test fr1_xyz_gt_every10.ply fr1_xyz_gt_every40.ply --plot --color
     python compare_maps.py --ref fr1_xyz_gt_every1.ply --test fr1_xyz_gt_kf0.1m10deg.ply --regions --region-limit 0.10
-Appends one row per test map to outputs/map_compare.csv. --plot saves the overlaid distance plots and
+Appends one row per test map to outputs/map_compare/csv/map_compare.csv. --plot saves the overlaid distance plots and
 --color saves colored maps (red = far) to outputs/map_compare/.
 """
 import argparse
@@ -31,11 +31,7 @@ import config
 
 def load_points(name):
     import open3d as o3d
-    path = Path(name)
-    if not path.is_absolute():
-        path = config.OUTPUT_ROOT / path
-    if not path.exists():
-        raise SystemExit(f"Not found: {path}")
+    path = config.find_output(name)
     return np.asarray(o3d.io.read_point_cloud(str(path)).points), path.name
 
 
@@ -158,7 +154,7 @@ def main():
     ref, ref_name = load_points(args.ref)
     run = datetime.now().isoformat(timespec="seconds")
     rows, results = [], []
-    extra = config.OUTPUT_ROOT / "map_compare"
+    extra = config.compare_dir(config.seq_of(ref_name))
     for t in args.test:
         test, test_name = load_points(t)
         summary, comp, acc = compare(ref, test, args.tau)
@@ -195,9 +191,11 @@ def main():
 
     # Append to the first CSV whose header matches these columns (different options give different columns).
     header = list(rows[0].keys())
-    for path in [config.OUTPUT_ROOT / "map_compare.csv",
-                 config.OUTPUT_ROOT / f"map_compare_{'_'.join(f'{100 * t:g}' for t in args.tau)}.csv",
-                 config.OUTPUT_ROOT / f"map_compare_{run.replace(':', '')}.csv"]:
+    csv_dir = config.OUTPUT_ROOT / "map_compare" / "csv"
+    csv_dir.mkdir(parents=True, exist_ok=True)
+    for path in [csv_dir / "map_compare.csv",
+                 csv_dir / f"map_compare_{'_'.join(f'{100 * t:g}' for t in args.tau)}.csv",
+                 csv_dir / f"map_compare_{run.replace(':', '')}.csv"]:
         if not path.exists() or path.stat().st_size == 0:
             new = True
             break

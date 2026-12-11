@@ -27,3 +27,7 @@ outputs/
 depth_scale_file*
 # Large demo animation (74 MB, too big for GitHub)
 docs/room.gif
+# Full-resolution screen recordings (hundreds of MB); the README uses the small versions
+docs/*_desk_*.gif
+docs/*_xyz_*.gif
+docs/*_household_*.gif

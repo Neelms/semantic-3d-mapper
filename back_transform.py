@@ -12,7 +12,7 @@ Usage (from the repo root):
     python back_transform.py --seq fr1_xyz --kf-dist 0.10 --kf-angle 10 --no-view    # motion keyframes
     python back_transform.py --seq fr1_xyz --depth dav2_metric_small --precision fp16
     python back_transform.py --seq fr1_xyz --depth dav2_metric_small --precision fp16 --pixels all
-Writes outputs/<seq>_<depth>_every<N>_max<D>m[_fp16][_all].ply, or _kf<d>m<angle>deg with motion keyframes.
+Writes outputs/maps/<seq>/<seq>_<depth>_every<N>_max<D>m[_scale-x][_fp16][_all][_edge<A>][_tsdf<T>cm].ply, or _kf<d>m<angle>deg with motion keyframes.
 Prints the move (m) and turn (deg) between kept frames either way.
 """
 import argparse
@@ -27,6 +27,7 @@ from scipy.spatial.transform import Rotation as R
 import config
 from models import MODELS, METRIC_MODELS
 from depth_ladder import fit_scale
+from tsdf import TSDF
 
 
 def read_rows(root):
@@ -75,6 +76,17 @@ def main():
                         help="only fuse pixels closer than this many meters (sensor noise grows ~ with distance squared, "
                              "so far surfaces become a thick noisy shell); 0 = no limit")
     parser.add_argument("--voxel", type=float, default=0.0125, help="voxel size in meters")
+    parser.add_argument("--edge-filter", type=float, default=0,
+                        help="drop pixels whose surface is steeper than this many degrees from facing the camera "
+                             "(e.g. 75). Removes the smooth 'ramps' a depth model draws across object edges "
+                             "(flying pixels); 0 = off")
+    parser.add_argument("--fusion", default="points", choices=["points", "tsdf"],
+                        help="points = stack every keyframe's points (each frame's error stays in the map); "
+                             "tsdf = average surfaces across frames in a truncated signed distance volume, "
+                             "then extract one surface (errors that differ between frames average out)")
+    parser.add_argument("--sdf-trunc", type=float, default=0.05,
+                        help="tsdf only: how far (m) in front of and behind each measured surface a frame votes. "
+                             "Larger averages over bigger depth disagreements but blurs thin objects")
     parser.add_argument("--chunk", type=int, default=50,
                         help="downsample every this many frames to bound memory (the voxel grid is the same)")
     parser.add_argument("--no-view", action="store_true", help="save the .ply without opening a viewer")
@@ -104,7 +116,7 @@ def main():
 
     start_time = time.perf_counter()
     # Downsample in chunks so even --every 1 (hundreds of frames, ~230k points each) fits in memory.
-    color, pos, parts, n_raw = [], [], [], 0
+    color, pos, parts, n_raw, volume, n_edge = [], [], [], 0, None, 0
     for k, row in enumerate(rows, 1):
         sensor = np.array(Image.open(root / row[1])) / config.DEPTH_SCALE
         if model is None:
@@ -121,23 +133,41 @@ def main():
             mask &= sensor > 0
         if args.max_depth > 0:
             mask &= depth < args.max_depth
-        c, p = backprop(row, root, K, depth, mask)
-        color.append(c)
-        pos.append(p)
-        n_raw += len(p)
-        if len(pos) == args.chunk or k == len(rows):
-            parts.append(to_pcd(np.concatenate(pos), np.concatenate(color)).voxel_down_sample(args.voxel))
-            color, pos = [], []
+        if args.edge_filter > 0:
+            keep = facing_mask(depth, K, args.edge_filter)
+            n_edge += int((mask & ~keep).sum())
+            mask &= keep
+        if args.fusion == "tsdf":
+            if volume is None:
+                volume = TSDF(voxel=args.voxel, trunc=args.sdf_trunc)
+            position, rot = pose(row)
+            rgb = np.array(Image.open(root / row[3]))[..., :3]
+            volume.integrate(depth, mask, rgb, K, rot.as_matrix(), position)
+            n_raw += int(mask.sum())
+        else:
+            c, p = backprop(row, root, K, depth, mask)
+            color.append(c)
+            pos.append(p)
+            n_raw += len(p)
+            if len(pos) == args.chunk or k == len(rows):
+                parts.append(to_pcd(np.concatenate(pos), np.concatenate(color)).voxel_down_sample(args.voxel))
+                color, pos = [], []
         print(f"\r[{k}/{len(rows)}]", end="")
     print()
-    pcd = o3d.geometry.PointCloud()
-    for part in parts:
-        pcd += part
-    downsampled_pcd = pcd.voxel_down_sample(voxel_size=args.voxel)
+    if args.fusion == "tsdf":
+        pts, cols = volume.extract()                     # points on the averaged surface
+        downsampled_pcd = to_pcd(pts, cols)
+    else:
+        pcd = o3d.geometry.PointCloud()
+        for part in parts:
+            pcd += part
+        downsampled_pcd = pcd.voxel_down_sample(voxel_size=args.voxel)
     time_elapsed = time.perf_counter() - start_time
     if frame_scales:
         fs = np.array(frame_scales)
         print(f"Per-frame scales: mean {fs.mean():.4f}, SD {fs.std():.4f}, range {fs.min():.3f}-{fs.max():.3f}")
+    if args.edge_filter > 0:
+        print(f"Edge filter ({args.edge_filter:g} deg) dropped {n_edge:,} pixels")
     print(f"Fused {len(rows)} frames in {time_elapsed:.2f} s (includes loading images and depth)")
     print(f"Original points: {n_raw} -> Downsampled points: {len(downsampled_pcd.points)}")
 
@@ -153,8 +183,12 @@ def main():
         name += f"_{args.precision}"
     if args.depth != "gt" and args.pixels == "all":
         name += "_all"
-    out = config.OUTPUT_ROOT / f"{name}.ply"
-    config.OUTPUT_ROOT.mkdir(exist_ok=True)
+    if args.edge_filter > 0:
+        name += f"_edge{args.edge_filter:g}"
+    if args.fusion == "tsdf":
+        name += f"_tsdf{100 * args.sdf_trunc:g}cm"
+    out = config.maps_dir(args.seq) / f"{name}.ply"
+    out.parent.mkdir(parents=True, exist_ok=True)
     success = o3d.io.write_point_cloud(str(out), downsampled_pcd, write_ascii=False, compressed=False)
     print(f"Saved {out}" if success else "Failed to save point cloud.")
 
@@ -193,6 +227,23 @@ def report_motion(rows):
     d, a = steps[:, 0], steps[:, 1]
     print(f"Motion between kept frames: move median {np.median(d):.3f} / p90 {np.percentile(d, 90):.3f} / "
           f"max {d.max():.3f} m; turn median {np.median(a):.1f} / p90 {np.percentile(a, 90):.1f} / max {a.max():.1f} deg")
+
+
+def facing_mask(depth, K, max_angle):
+    """True where the surface faces the camera within max_angle degrees.
+    Each pixel's normal comes from its back-projected neighbours; the angle is between that normal and
+    the camera ray. A real surface seen head-on is near 0 deg; the fake ramp a depth model draws across
+    an object's edge changes depth by centimetres per pixel, so it is nearly parallel to the ray (75-90 deg).
+    Pixels next to missing depth get no normal and are dropped too."""
+    fx, fy, cx, cy = K
+    z = np.where(depth > 0, depth, np.nan)
+    v, u = np.indices(z.shape)
+    P = np.stack([(u - cx) / fx * z, (v - cy) / fy * z, z], axis=-1)
+    dPv, dPu = np.gradient(P, axis=(0, 1))
+    n = np.cross(dPu, dPv)
+    cos = np.abs(np.sum(n * P, axis=-1)) / (np.linalg.norm(n, axis=-1) * np.linalg.norm(P, axis=-1))
+    with np.errstate(invalid="ignore"):
+        return cos >= np.cos(np.radians(max_angle))          # NaN (no neighbours) compares False
 
 
 def to_pcd(points, colors):

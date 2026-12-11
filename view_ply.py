@@ -8,7 +8,6 @@ Usage (from the repo root; names are looked up in outputs/ and outputs/map_compa
 Viewer keys: drag = rotate, scroll = zoom, shift+drag = pan, +/- = point size, Q or Esc = close.
 """
 import argparse
-from pathlib import Path
 
 import open3d as o3d
 
@@ -16,11 +15,7 @@ import config
 
 
 def find(name):
-    p = Path(name)
-    for cand in ([p] if p.is_absolute() else [p, config.OUTPUT_ROOT / p, config.OUTPUT_ROOT / "map_compare" / p]):
-        if cand.exists():
-            return cand
-    raise SystemExit(f"Not found: {name} (looked in the current folder, outputs/ and outputs/map_compare/)")
+    return config.find_output(name)
 
 
 def main():

@@ -24,6 +24,23 @@ A drone flies through a building with a plain camera, builds a 3D map as it goes
 
 A 5 cm slice through the fr1 floor and desk shows the three failure modes. With the held-out scale the floor sits too low and is stacked in layers (each frame's scale is off by a different amount). Fixing the scale per frame pulls the floor and desk to the right height. What remains is the model's own shape error, mostly the ramp joining floor and desk: at an object's edge the model blends foreground and background depth ("flying pixels"). Large has less of it.
 
+**Removing flying pixels, and the ceiling.** A depth model draws a smooth ramp across every object edge where the sensor has a clean jump. An edge filter that drops pixels whose surface is more than 75 degrees from facing the camera removes those ramps, costs no time, and lifts Metric Small by about 11 points. Apple Depth Pro shows how far a better model goes on the same frames (fr2, every 10th frame, per-frame scale):
+
+| Depth source (fr2) | Within 5 cm | Within 20 cm | Sensor map covered (5 cm) | Time per frame |
+| --- | --- | --- | --- | --- |
+| Metric Small, no edge filter (motion keyframes) | 51.3% | 81.2% | 94.3% | 52 ms |
+| Metric Small + edge filter | 62.6% | 88.4% | 91.8% | 52 ms |
+| Depth Pro + edge filter | **83.4%** | **96.6%** | **97.0%** | ~2,000 ms |
+| Depth Pro + edge filter + TSDF averaging (10 cm band) | 66.2% | 89.7% | 86.1% | ~2,000 ms |
+
+What those numbers look like in fr2 (fused from every 10th frame, per-frame scale, edge filter on):
+
+| Metric Small (52 ms) | Depth Pro (~2 s) | Depth Pro + TSDF averaging |
+| --- | --- | --- |
+| ![fr2 from DA V2 Metric Small](docs/fr2_small.gif) | ![fr2 from Depth Pro](docs/fr2_depthpro.gif) | ![fr2 from Depth Pro with TSDF](docs/fr2_depthpro_tsdf.gif) |
+
+Even Depth Pro leaves faint ghost copies: every single-image model guesses each frame independently, so frames disagree slightly about where objects sit. Averaging the frames in a TSDF volume did not fix that here and blurred desk clutter instead (a simple implementation without view-angle weighting). Depth predicted jointly across several frames (multi-view models such as Depth Anything 3) targets this directly and is the next depth experiment.
+
 **Takeaway:** for a monocular drone the bottleneck is metric scale, not the model. A per-frame scale source gets the fast model to the slow model's accuracy, and the best setup (Large with per-frame scale) is the upgrade once it runs fast enough.
 
 ### Choosing a model
@@ -68,7 +85,7 @@ A drone doesn't need depth on every frame, only on keyframes, and how often keyf
 ### Limitations
 
 - Distance-based keyframes are a stand-in for parallax-based ones, and TUM is handheld, not drone flight (EuRoC MAV is a candidate for drone motion).
-- Flying pixels at object edges leave about 15% of Small's points more than 20 cm off even with a perfect scale; an edge filter is the next cheap fix.
+- Flying pixels at object edges: the 75 degree edge filter removes most of them; frame-to-frame disagreement still leaves faint ghost copies, even with Depth Pro.
 - Timings are on a laptop GPU, not drone hardware. Latency (distance flown before an obstacle reaches the map) is not measured yet.
 - The map assumes a static scene; moving people would leave trails.
 
@@ -105,6 +122,7 @@ TUM RGB-D `freiburg1_xyz`, every 11th depth frame, 1.25 cm voxel downsampling:
 | Keyframe every 0.08 m or 5 degrees | Largest setting with a margin that keeps 95%+ completeness in the strictest room |
 | Fuse depth only up to 3.5 m | Far sensor noise otherwise dominates the map; nearby geometry is what the drone avoids |
 | Target setup: Metric Small fp16 + per-frame scale from VIO | Same accuracy as Metric Large at 3.7x the speed |
+| Edge filter at 75 degrees on predicted depth | Removes the ramps a depth model draws across object edges; +11 points within 5 cm for free |
 
 ## How to run
 
